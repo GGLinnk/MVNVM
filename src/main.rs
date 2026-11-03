@@ -9,7 +9,7 @@ use std::{
     fs::{self, File, OpenOptions},
     io::{Read, Write},
     path::{Component, Path, PathBuf},
-    process::{Command, ExitCode},
+    process::Command,
     time::Duration,
 };
 
@@ -51,11 +51,15 @@ enum Commands {
     Uninstall { version: String },
     /// Execute Maven using the effective version without configuring PATH.
     Exec {
+        #[arg(long, hide = true)]
+        debug_launcher: bool,
         #[arg(trailing_var_arg = true, allow_hyphen_values = true)]
         args: Vec<OsString>,
     },
     /// Create mvn/mvnDebug shims; prints the directory to add to PATH.
     Init,
+    /// Install the mm shortcut alongside the Maven launchers.
+    Alias,
     /// Print storage and PATH information.
     Doctor,
 }
@@ -87,9 +91,10 @@ fn valid_version(version: &str) -> Result<()> {
     let parts: Vec<_> = core.split('.').collect();
     ensure!(
         parts.len() == 3
-            && parts
-                .iter()
-                .all(|p| !p.is_empty() && p.bytes().all(|b| b.is_ascii_digit())),
+            && parts.iter().all(|p| !p.is_empty()
+                && (p.len() == 1 || !p.starts_with('0'))
+                && p.bytes().all(|b| b.is_ascii_digit())
+                && p.parse::<u64>().is_ok()),
         "Expected a Maven version such as 3.9.9"
     );
     ensure!(
@@ -98,7 +103,51 @@ fn valid_version(version: &str) -> Result<()> {
             .all(|b| b.is_ascii_alphanumeric() || b == b'.' || b == b'-'),
         "Invalid Maven version"
     );
+    if let Some((_, suffix)) = version.split_once('-') {
+        ensure!(
+            suffix
+                .split(['-', '.'])
+                .all(|p| !p.is_empty() && p.bytes().all(|b| b.is_ascii_alphanumeric())),
+            "Invalid Maven version qualifier"
+        );
+    }
     Ok(())
+}
+
+// A repository-controlled pin must never become an unbounded read or a FIFO open.
+fn read_version_file(path: &Path) -> Result<Option<String>> {
+    let metadata = match fs::symlink_metadata(path) {
+        Ok(m) => m,
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(None),
+        Err(e) => return Err(e.into()),
+    };
+    ensure!(
+        metadata.file_type().is_file(),
+        "Version file must be a regular file: {}",
+        path.display()
+    );
+    let mut options = OpenOptions::new();
+    options.read(true);
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::OpenOptionsExt;
+        options.custom_flags(libc::O_NOFOLLOW | libc::O_NONBLOCK);
+    }
+    let file = options.open(path)?;
+    ensure!(
+        file.metadata()?.is_file(),
+        "Version file must be a regular file"
+    );
+    let mut contents = String::new();
+    file.take(129).read_to_string(&mut contents)?;
+    ensure!(
+        contents.len() <= 128,
+        "Version file exceeds 128 bytes: {}",
+        path.display()
+    );
+    let v = contents.trim();
+    valid_version(v).with_context(|| format!("Invalid pin or default: {}", path.display()))?;
+    Ok(Some(v.to_owned()))
 }
 
 #[derive(Eq, PartialEq, Ord, PartialOrd)]
@@ -187,33 +236,87 @@ fn checksum_matches(path: &Path, expected: &str) -> Result<bool> {
     Ok(format!("{:x}", digest.finalize()).eq_ignore_ascii_case(hash))
 }
 
-/// Reject traversal, symlinks and unexpected top-level files before writing anything.
+/// Validate portable paths, then enforce limits on actual decompressed bytes.
 fn extract(archive: &Path, destination: &Path, version: &str) -> Result<()> {
     let mut zip = zip::ZipArchive::new(File::open(archive)?)?;
     let prefix = format!("apache-maven-{version}");
-    let mut total = 0u64;
     ensure!(zip.len() <= 20000, "Archive contains too many entries");
+    let mut declared = 0u64;
+    let mut names = std::collections::HashSet::new();
     for i in 0..zip.len() {
         let entry = zip.by_index(i)?;
-        let path = entry.enclosed_name().context("Unsafe ZIP path")?;
+        let entry_name = entry.name()?;
+        let name = entry_name.trim_end_matches('/');
         ensure!(
-            !entry.name().contains('\\') && !entry.name().contains(':'),
+            entry_name.is_ascii() && !entry_name.bytes().any(|b| b < 32 || b == 127),
+            "Nonportable ZIP path"
+        );
+        ensure!(
+            !entry_name.contains(['\\', ':', '<', '>', '"', '|', '?', '*']),
             "Unsafe ZIP path"
         );
+        for part in name.split('/') {
+            ensure!(
+                !part.is_empty() && part != "." && part != ".." && !part.ends_with(['.', ' ']),
+                "Unsafe ZIP path component"
+            );
+            let base = part.split('.').next().unwrap_or("").to_ascii_uppercase();
+            ensure!(
+                !matches!(base.as_str(), "CON" | "PRN" | "AUX" | "NUL")
+                    && !(base.len() == 4
+                        && (base.starts_with("COM") || base.starts_with("LPT"))
+                        && matches!(base.as_bytes()[3], b'1'..=b'9')),
+                "Reserved Windows ZIP path"
+            );
+        }
+        let path = entry.enclosed_name().context("Unsafe ZIP path")?;
         ensure!(
             matches!(path.components().next(), Some(Component::Normal(p)) if p == prefix.as_str()),
             "Unexpected archive root"
         );
         ensure!(!entry.is_symlink(), "ZIP symlinks are not supported");
-        total = total
+        ensure!(
+            names.insert(name.to_ascii_lowercase()),
+            "Duplicate ZIP path"
+        );
+        declared = declared
             .checked_add(entry.size())
             .context("Archive size overflow")?;
         ensure!(
-            total <= MAX_EXTRACTED,
+            declared <= MAX_EXTRACTED,
             "Extracted archive exceeds size limit"
         );
     }
-    zip.extract(destination)?;
+    let mut total = 0u64;
+    for i in 0..zip.len() {
+        let mut entry = zip.by_index(i)?;
+        let path = destination.join(entry.enclosed_name().context("Unsafe ZIP path")?);
+        if entry.is_dir() {
+            fs::create_dir_all(path)?;
+            continue;
+        }
+        fs::create_dir_all(path.parent().context("Missing ZIP parent")?)?;
+        let mut output = OpenOptions::new()
+            .write(true)
+            .create_new(true)
+            .open(&path)?;
+        let expected = entry.size();
+        // Count bytes, independent of untrusted central-directory sizes.
+        let copied = std::io::copy(
+            &mut (&mut entry).take((MAX_EXTRACTED - total).min(expected) + 1),
+            &mut output,
+        )?;
+        total += copied;
+        ensure!(
+            total <= MAX_EXTRACTED && copied == expected,
+            "ZIP entry exceeds declared size or extraction limit"
+        );
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            fs::set_permissions(&path, fs::Permissions::from_mode(0o644))?;
+        }
+    }
     let bin = destination.join(prefix).join("bin");
     ensure!(
         bin.join("mvn").is_file() && bin.join("mvn.cmd").is_file(),
@@ -236,11 +339,8 @@ impl Manager {
     fn new(home: Option<PathBuf>) -> Result<Self> {
         let root = home
             .or_else(|| env::var_os("MVNVM_HOME").map(PathBuf::from))
-            .unwrap_or(
-                dirs::home_dir()
-                    .context("Cannot find home directory; set MVNVM_HOME")?
-                    .join(".local/maven"),
-            );
+            .or_else(|| dirs::home_dir().map(|p| p.join(".local/maven")))
+            .context("Cannot find home directory; set MVNVM_HOME")?;
         ensure!(
             root.is_absolute(),
             "MVNVM_HOME / --home must be an absolute path"
@@ -269,33 +369,19 @@ impl Manager {
             .is_file()
     }
     fn default_version(&self) -> Result<Option<String>> {
-        match fs::read_to_string(self.root.join("default")) {
-            Ok(v) => {
-                let v = v.trim();
-                valid_version(v)?;
-                Ok(Some(v.into()))
-            }
-            Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(None),
-            Err(e) => Err(e.into()),
-        }
+        read_version_file(&self.root.join("default"))
     }
     fn effective(&self) -> Result<String> {
         let cwd = env::current_dir()?;
         for dir in cwd.ancestors() {
             let pin = dir.join(".maven-version");
-            match fs::read_to_string(&pin) {
-                Ok(v) => {
-                    let v = v.trim();
-                    valid_version(v).with_context(|| format!("Invalid pin: {}", pin.display()))?;
-                    ensure!(
-                        self.installed(v),
-                        "Maven {v} pinned by {} is not installed; run `mvnvm install {v}`",
-                        pin.display()
-                    );
-                    return Ok(v.into());
-                }
-                Err(e) if e.kind() == std::io::ErrorKind::NotFound => (),
-                Err(e) => return Err(e).with_context(|| format!("Cannot read {}", pin.display())),
+            if let Some(v) = read_version_file(&pin)? {
+                ensure!(
+                    self.installed(&v),
+                    "Maven {v} pinned by {} is not installed; run `mvnvm install {v}`",
+                    pin.display()
+                );
+                return Ok(v);
             }
         }
         let v = self
@@ -303,6 +389,23 @@ impl Manager {
             .context("No version selected. Run `mvnvm use <version>`")?;
         ensure!(self.installed(&v), "Selected Maven {v} is not installed");
         Ok(v)
+    }
+    fn version_lease(&self, version: &str, exclusive: bool) -> Result<File> {
+        let locks = self.root.join("locks");
+        fs::create_dir_all(&locks)?;
+        let file = OpenOptions::new()
+            .create(true)
+            .truncate(false)
+            .read(true)
+            .write(true)
+            .open(locks.join(format!("{version}.lock")))?;
+        if exclusive {
+            FileExt::try_lock_exclusive(&file)
+        } else {
+            FileExt::try_lock_shared(&file)
+        }
+        .context("This Maven version is currently in use")?;
+        Ok(file)
     }
     fn save(&self, path: &Path, content: &[u8]) -> Result<()> {
         let mut temp =
@@ -387,10 +490,10 @@ impl Manager {
             use std::os::unix::fs::PermissionsExt;
             for (name, debug) in [("mvn", false), ("mvnDebug", true)] {
                 let body = format!(
-                    "#!/bin/sh\n{} --home {} exec {}\"$@\"\n",
+                    "#!/bin/sh\nexec {} --home {} exec {}-- \"$@\"\n",
                     shell_quote(exe.as_os_str())?,
                     shell_quote(self.root.as_os_str())?,
-                    if debug { "--mvnvm-debug " } else { "" }
+                    if debug { "--debug-launcher " } else { "" }
                 );
                 let path = bin.join(name);
                 self.save(&path, body.as_bytes())?;
@@ -405,8 +508,8 @@ impl Manager {
                 self.save(
                     &bin.join(name),
                     format!(
-                        "@echo off\r\n\"{exe}\" --home \"{root}\" exec {}%*\r\n",
-                        if debug { "--mvnvm-debug " } else { "" }
+                        "@echo off\r\n\"{exe}\" --home \"{root}\" exec {}-- %*\r\n",
+                        if debug { "--debug-launcher " } else { "" }
                     )
                     .as_bytes(),
                 )?;
@@ -417,9 +520,46 @@ impl Manager {
             "Keep the mvnvm executable at {} (rerun init if moved).",
             exe.display()
         );
+        #[cfg(unix)]
+        println!(
+            "Install the mm shortcut: mvnvm --home {} alias",
+            shell_quote(self.root.as_os_str())?
+        );
+        #[cfg(windows)]
+        println!(
+            "Install the mm shortcut: mvnvm --home \"{}\" alias",
+            batch_path(&self.root)?
+        );
         Ok(())
     }
-    fn run(&self, mut args: Vec<OsString>) -> Result<u8> {
+    fn alias(&self) -> Result<()> {
+        let bin = self.root.join("bin");
+        fs::create_dir_all(&bin)?;
+        let exe = env::current_exe()?;
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            let path = bin.join("mm");
+            self.save(
+                &path,
+                format!("#!/bin/sh\nexec {} \"$@\"\n", shell_quote(exe.as_os_str())?).as_bytes(),
+            )?;
+            fs::set_permissions(path, fs::Permissions::from_mode(0o755))?;
+        }
+        #[cfg(windows)]
+        {
+            self.save(
+                &bin.join("mm.cmd"),
+                format!("@echo off\r\n\"{}\" %*\r\n", batch_path(&exe)?).as_bytes(),
+            )?;
+        }
+        println!(
+            "Installed mm in {}. Add this directory to your user PATH.",
+            bin.display()
+        );
+        Ok(())
+    }
+    fn run(&self, args: Vec<OsString>, debug: bool) -> Result<i32> {
         fs::create_dir_all(&self.root)?;
         let lease = OpenOptions::new()
             .create(true)
@@ -428,11 +568,9 @@ impl Manager {
             .write(true)
             .open(self.root.join(".lock"))?;
         FileExt::try_lock_shared(&lease).context("Another MVNVM operation is running")?;
-        let debug = args.first().is_some_and(|a| a == "--mvnvm-debug");
-        if debug {
-            args.remove(0);
-        }
         let v = self.effective()?;
+        let _version_lease = self.version_lease(&v, false)?;
+        drop(lease);
         let home = self.install_path(&v);
         let launcher = home.join("bin").join(match (cfg!(windows), debug) {
             (true, false) => "mvn.cmd",
@@ -448,10 +586,15 @@ impl Manager {
         let status = command
             .status()
             .context("Cannot launch Maven; check that a compatible JDK is installed")?;
-        Ok(status
-            .code()
-            .and_then(|c| u8::try_from(c).ok())
-            .unwrap_or(1))
+        #[cfg(unix)]
+        {
+            use std::os::unix::process::ExitStatusExt;
+            Ok(status
+                .code()
+                .unwrap_or_else(|| 128 + status.signal().unwrap_or(1)))
+        }
+        #[cfg(not(unix))]
+        Ok(status.code().unwrap_or(1))
     }
 }
 
@@ -470,7 +613,7 @@ fn batch_path(path: &Path) -> Result<String> {
     Ok(value.into())
 }
 
-fn execute(cli: Cli) -> Result<u8> {
+fn execute(cli: Cli) -> Result<i32> {
     let manager = Manager::new(cli.home)?;
     match cli.command {
         Commands::List { remote: true } => {
@@ -528,11 +671,11 @@ fn execute(cli: Cli) -> Result<u8> {
         }
         Commands::Pin { version } => {
             valid_version(&version)?;
+            let _lock = manager.lock()?;
             ensure!(
                 manager.installed(&version),
                 "Maven {version} is not installed"
             );
-            let _lock = manager.lock()?;
             manager.save(
                 &env::current_dir()?.join(".maven-version"),
                 format!("{version}\n").as_bytes(),
@@ -543,10 +686,18 @@ fn execute(cli: Cli) -> Result<u8> {
         Commands::Uninstall { version } => {
             valid_version(&version)?;
             let _lock = manager.lock()?;
-            ensure!(
-                manager.default_version()?.as_deref() != Some(&version),
-                "Maven {version} is the default; select another version first"
-            );
+            if let Some(default) = manager.default_version()? {
+                ensure!(
+                    !default.eq_ignore_ascii_case(&version),
+                    "Maven {version} is the default; select another version first"
+                );
+                ensure!(
+                    fs::canonicalize(manager.install_path(&default))?
+                        != fs::canonicalize(manager.install_path(&version))?,
+                    "Maven {version} is the default; select another version first"
+                );
+            }
+            let _version_lease = manager.version_lease(&version, true)?;
             ensure!(
                 manager.installed(&version),
                 "Maven {version} is not installed"
@@ -554,10 +705,17 @@ fn execute(cli: Cli) -> Result<u8> {
             fs::remove_dir_all(manager.install_path(&version))?;
             println!("Uninstalled Maven {version}; cached download retained");
         }
-        Commands::Exec { args } => return manager.run(args),
+        Commands::Exec {
+            args,
+            debug_launcher,
+        } => return manager.run(args, debug_launcher),
         Commands::Init => {
             let _lock = manager.lock()?;
             manager.init()?;
+        }
+        Commands::Alias => {
+            let _lock = manager.lock()?;
+            manager.alias()?;
         }
         Commands::Doctor => {
             println!(
@@ -578,14 +736,15 @@ fn execute(cli: Cli) -> Result<u8> {
     }
     Ok(0)
 }
-fn main() -> ExitCode {
-    match execute(Cli::parse()) {
-        Ok(code) => ExitCode::from(code),
+fn main() {
+    let code = match execute(Cli::parse()) {
+        Ok(code) => code,
         Err(e) => {
             eprintln!("error: {e:#}");
-            ExitCode::FAILURE
+            1
         }
-    }
+    };
+    std::process::exit(code);
 }
 
 #[cfg(test)]
@@ -646,3 +805,6 @@ mod tests {
         assert!(manager.lock().is_err());
     }
 }
+
+#[cfg(test)]
+mod archive_tests;

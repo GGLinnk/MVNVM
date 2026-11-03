@@ -1,115 +1,108 @@
 # MVNVM — Maven Version Manager
 
-A small Rust CLI to download, install and switch between Apache Maven versions on Linux, macOS and Windows. Everything stays in your user account; no administrator privileges or symlinks required.
+Download, install and switch Apache Maven versions on Linux, macOS and Windows.
+Everything lives in your user account, with no administrator rights required.
 
-## Install MVNVM
+## Install
 
-Build from source with a current stable Rust toolchain:
+You need a current stable Rust toolchain to build MVNVM and a compatible JDK to run Maven.
 
 ```sh
+git clone https://github.com/GGLinnk/MVNVM.git
+cd MVNVM
 cargo install --path . --locked
 ```
 
-You need a JDK compatible with the Maven version you select. MVNVM manages Maven, not Java.
-
-## Quick start
+## Get started
 
 ```sh
-mvnvm list --remote
-mvnvm install latest
-mvnvm list
-mvnvm use 3.9.9        # replace with the installed version you want
+mvnvm install 3.9.9
+mvnvm use 3.9.9
 mvnvm init
+mvnvm alias  # optional: use mm as a shortcut for mvnvm
 ```
 
-`init` creates launchers and prints the directory to add to your **user PATH**. Place it before other Maven installations. It does not modify shell profiles, environment variables or the Windows registry automatically.
+`init` creates the Maven launchers and prints the directory to add to your user PATH.
+Place it before any existing Maven installation.
+`init` also prints the command to install `mm`, which accepts the same arguments as `mvnvm`.
 
-Bash/Zsh (`~/.bashrc` / `~/.zshrc`):
+On Linux or macOS, add this to your Bash or Zsh profile:
 
 ```sh
 export PATH="$HOME/.local/maven/bin:$PATH"
 ```
 
-Fish (`~/.config/fish/config.fish`):
-
-```fish
-fish_add_path "$HOME/.local/maven/bin"
-```
-
-PowerShell, for the current session:
+On Windows, add `%USERPROFILE%\.local\maven\bin` to your user PATH in Environment Variables.
+For the current PowerShell session:
 
 ```powershell
 $env:Path = "$HOME\.local\maven\bin;$env:Path"
 ```
 
-For persistence on Windows, add `%USERPROFILE%\.local\maven\bin` to your user PATH in Environment Variables, then reopen the terminal. Run `mvn -v` to check. MVNVM must remain at the executable path recorded by `init`; rerun `init` after moving it.
+Open a new terminal after changing your persistent PATH, then run `mvn -v`.
+Rerun `mvnvm init` if you move the MVNVM executable.
 
-You can also skip PATH configuration entirely:
+You can also run Maven directly without configuring PATH:
 
 ```sh
-mvnvm exec -- -v
 mvnvm exec -- clean verify
 ```
 
 ## Commands
 
-| Command | Behavior |
+| Command | What it does |
 | --- | --- |
-| `list` | List installed versions; mark the user default |
-| `list --remote` | List official Maven releases, including prereleases |
-| `download <version\|latest>` | Download and verify a ZIP without installing |
-| `install <version\|latest>` | Download, verify, then install; existing installs are preserved |
-| `use <version>` | Set your default across projects without a pin |
-| `use` | Set the effective project version as your user default |
-| `pin <version>` | Write `.maven-version` in the current directory |
-| `current` | Print the effective version |
-| `uninstall <version>` | Remove an install; refuse to remove the user default |
-| `exec -- <args…>` | Run Maven and forward its exit code |
-| `init` | Generate `mvn` and `mvnDebug` launchers |
-| `doctor` | Show storage, selection and PATH information |
+| `list` | Show installed versions |
+| `list --remote` | Show available releases |
+| `download <version>` | Download and verify a ZIP |
+| `install <version>` | Download and install Maven |
+| `use <version>` | Select your default version |
+| `pin <version>` | Set the current project's version |
+| `current` | Show the effective version |
+| `uninstall <version>` | Remove an installed version |
+| `alias` | Install the `mm` shortcut |
+| `doctor` | Show storage, selection and PATH details |
 
-A version must be installed before `use` or `pin`. `latest` resolves to the numerically newest stable release; prereleases require an explicit version. Resolution is not repeated during Maven execution.
+`download` and `install` also accept `latest` for the newest stable release.
+Install a version before selecting or pinning it.
+Switching takes effect on the next Maven invocation, while existing builds keep their version.
 
 ## Project versions
 
 ```sh
-mvnvm install 3.9.9
 mvnvm pin 3.9.9
-mvn -v
 ```
 
-Commit `.maven-version` to your project. Launchers search the current directory and then its parents; the nearest pin wins over the user default. A missing installation or invalid pin produces an error instead of silently using another version. Pins work on each invocation, without shell hooks.
-
-Uninstall does not search your disk for project pins. A project pinned to a removed version will ask you to reinstall it.
+This writes `.maven-version` in the current directory; commit it with your project.
+The nearest pin in the current directory or its parents takes priority over your default.
+An invalid pin or missing installation produces an error.
 
 ## Storage
 
-```text
-~/.local/maven/
-  downloads/    Verified binary ZIPs
-  versions/     One directory per installed version
-  bin/          Maven launchers
-  default       Selected user default
-```
+Maven downloads and installations stay under `~/.local/maven/` (`%USERPROFILE%\.local\maven` on Windows).
 
-On Windows this is `%USERPROFILE%\.local\maven`. Override with the `MVNVM_HOME` environment variable or `--home /absolute/path`; the CLI option takes priority. All Maven downloads and installs remain under that root. Maven's own dependency cache remains managed by Maven (normally `~/.m2`).
+| Path | Contents |
+| --- | --- |
+| `downloads/` | Cached ZIPs |
+| `versions/` | Installed versions |
+| `bin/` | Maven launchers |
+| `default` | Your selected version |
 
-## Download integrity and installation
+Override the storage directory with `MVNVM_HOME` or `--home /absolute/path`.
+Maven manages its own dependency cache, normally in `~/.m2`.
 
-Downloads come exclusively from Maven Central over HTTPS. Each ZIP is checked against its official SHA-512 checksum, including on cache reuse. Partial downloads use temporary files; extraction is staged before the installation is moved into place. Archive paths, symlinks and size limits are checked before extraction. Concurrent writes are rejected through a storage lock.
+## Security and development
 
-Checksums detect corruption; this version does not perform Apache PGP signature verification. Network operations use standard proxy environment variables. No Maven or Java code runs during installation.
-
-## Platforms and development
-
-Maven distributions are Java-based and architecture independent. The CLI targets Linux, macOS and Windows; CI tests native x86-64 Linux/Windows and ARM64 macOS. Release builds cover Linux x86-64/ARM64, macOS x86-64/ARM64, and Windows x86-64/ARM64. Other Rust-supported desktop targets can build from source. Unsupported operating systems are not covered.
+Downloads use HTTPS and official SHA-512 checksums from Maven Central.
+See the [security policy](SECURITY.md) and [review](docs/SECURITY_REVIEW.md) for protections and limitations.
 
 ```sh
 cargo fmt --check
-cargo clippy --all-targets -- -D warnings
+cargo clippy --locked --all-targets -- -D warnings
 cargo test --locked
 ```
 
-Tag `v<version>` matching `Cargo.toml` to run the release workflow. It packages native binaries and SHA-256 checksums into a GitHub release. This initial version deliberately supports user-level selection only.
+The release workflow builds binaries for Linux, macOS and Windows on x86-64 and ARM64.
+Push a tag matching the package version, such as `v0.1.0`, to publish a release.
 
 MIT © Gabriel GRONDIN.

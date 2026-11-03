@@ -127,3 +127,190 @@ fn generated_shim_works_with_spaces_and_quotes() {
         .code(7)
         .stdout(predicate::str::contains("-Dmessage=hello world\nverify\n"));
 }
+
+#[test]
+fn oversized_pin_is_rejected() {
+    let dir = tempfile::tempdir().unwrap();
+    fs::write(dir.path().join(".maven-version"), "3.9.9".repeat(1000)).unwrap();
+    cli(&dir.path().join("home"), dir.path())
+        .arg("current")
+        .timeout(std::time::Duration::from_secs(3))
+        .assert()
+        .failure()
+        .stderr(predicate::str::contains("exceeds 128 bytes"));
+}
+
+#[cfg(unix)]
+#[test]
+fn special_file_pins_are_rejected_without_blocking() {
+    let dir = tempfile::tempdir().unwrap();
+    let pin = dir.path().join(".maven-version");
+    std::os::unix::fs::symlink("/dev/zero", &pin).unwrap();
+    cli(&dir.path().join("home"), dir.path())
+        .arg("current")
+        .timeout(std::time::Duration::from_secs(3))
+        .assert()
+        .failure()
+        .stderr(predicate::str::contains("regular file"));
+    fs::remove_file(&pin).unwrap();
+    assert!(
+        std::process::Command::new("mkfifo")
+            .arg(&pin)
+            .status()
+            .unwrap()
+            .success()
+    );
+    cli(&dir.path().join("home"), dir.path())
+        .arg("current")
+        .timeout(std::time::Duration::from_secs(3))
+        .assert()
+        .failure()
+        .stderr(predicate::str::contains("regular file"));
+}
+
+#[test]
+fn shim_passes_options_to_maven() {
+    let dir = tempfile::tempdir().unwrap();
+    let home = dir.path().join("home with spaces");
+    fixture(&home, "3.9.9");
+    #[cfg(windows)]
+    fs::write(
+        home.join("versions/3.9.9/bin/mvn.cmd"),
+        "@echo off\r\necho %*\r\nexit /b 7\r\n",
+    )
+    .unwrap();
+    cli(&home, dir.path())
+        .args(["use", "3.9.9"])
+        .assert()
+        .success();
+    cli(&home, dir.path()).arg("init").assert().success();
+    let shim = home
+        .join("bin")
+        .join(if cfg!(windows) { "mvn.cmd" } else { "mvn" });
+    Command::new(shim)
+        .current_dir(dir.path())
+        .args([
+            "--help",
+            "--home",
+            "elsewhere",
+            "--mvnvm-debug",
+            "-Dvalue=a&b",
+        ])
+        .assert()
+        .code(7)
+        .stdout(
+            predicate::str::contains("--help")
+                .and(predicate::str::contains("--home"))
+                .and(predicate::str::contains("--mvnvm-debug"))
+                .and(predicate::str::contains("a&b")),
+        );
+}
+
+#[test]
+fn active_version_allows_switching_but_cannot_be_removed() {
+    use fs2::FileExt;
+    let dir = tempfile::tempdir().unwrap();
+    let home = dir.path().join("home");
+    fixture(&home, "3.9.9");
+    fixture(&home, "3.9.8");
+    cli(&home, dir.path())
+        .args(["use", "3.9.9"])
+        .assert()
+        .success();
+    fs::create_dir_all(home.join("locks")).unwrap();
+    let lease = fs::File::create(home.join("locks/3.9.9.lock")).unwrap();
+    FileExt::lock_shared(&lease).unwrap();
+    cli(&home, dir.path())
+        .args(["use", "3.9.8"])
+        .assert()
+        .success();
+    cli(&home, dir.path())
+        .args(["uninstall", "3.9.9"])
+        .assert()
+        .failure()
+        .stderr(predicate::str::contains("currently in use"));
+    drop(lease);
+    cli(&home, dir.path())
+        .args(["uninstall", "3.9.9"])
+        .assert()
+        .success();
+}
+
+#[test]
+fn default_alias_cannot_be_removed() {
+    let dir = tempfile::tempdir().unwrap();
+    let home = dir.path().join("home");
+    fixture(&home, "4.0.0-rc-4");
+    cli(&home, dir.path())
+        .args(["use", "4.0.0-rc-4"])
+        .assert()
+        .success();
+    for alias in ["4.0.0-RC-4", "4.0.0-rc-4."] {
+        cli(&home, dir.path())
+            .args(["uninstall", alias])
+            .assert()
+            .failure();
+    }
+    assert!(home.join("versions/4.0.0-rc-4/bin/mvn").exists());
+}
+
+#[cfg(windows)]
+#[test]
+fn preserves_windows_exit_codes() {
+    let dir = tempfile::tempdir().unwrap();
+    let home = dir.path().join("home");
+    fixture(&home, "3.9.9");
+    fs::write(
+        home.join("versions/3.9.9/bin/mvn.cmd"),
+        "@exit /b 12345\r\n",
+    )
+    .unwrap();
+    cli(&home, dir.path())
+        .args(["use", "3.9.9"])
+        .assert()
+        .success();
+    cli(&home, dir.path())
+        .args(["exec", "--", "-v"])
+        .assert()
+        .code(12345);
+}
+
+#[test]
+fn init_suggests_alias_and_mm_forwards_arguments() {
+    let dir = tempfile::tempdir().unwrap();
+    let home = dir.path().join("home with spaces");
+    cli(&home, dir.path())
+        .arg("init")
+        .assert()
+        .success()
+        .stdout(
+            predicate::str::contains("Install the mm shortcut: mvnvm --home")
+                .and(predicate::str::contains("alias")),
+        );
+    let mm = home
+        .join("bin")
+        .join(if cfg!(windows) { "mm.cmd" } else { "mm" });
+    assert!(!mm.exists(), "init should suggest the optional command");
+    cli(&home, dir.path()).arg("alias").assert().success();
+    Command::new(&mm)
+        .arg("--version")
+        .assert()
+        .success()
+        .stdout(predicate::str::starts_with("mvnvm "));
+    fixture(&home, "3.9.9");
+    Command::new(&mm)
+        .arg("--home")
+        .arg(&home)
+        .args(["use", "3.9.9"])
+        .current_dir(dir.path())
+        .assert()
+        .success();
+    Command::new(&mm)
+        .arg("--home")
+        .arg(&home)
+        .arg("current")
+        .current_dir(dir.path())
+        .assert()
+        .success()
+        .stdout("3.9.9\n");
+}
