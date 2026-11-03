@@ -20,6 +20,9 @@ pub(crate) enum PackagingError {
     #[error("Cargo did not report a Maven Version Manager executable")]
     MissingExecutable,
 
+    #[error("Artifact path has no parent directory")]
+    MissingParent,
+
     #[error("The executable has no filename")]
     MissingFilename,
 }

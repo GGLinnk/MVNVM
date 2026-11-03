@@ -1,6 +1,8 @@
-use std::ffi::OsString;
-use std::fs;
-use std::path::{Path, PathBuf};
+use std::{
+    ffi::OsString,
+    fs,
+    path::{Path, PathBuf},
+};
 
 use crate::constants::DISTRIBUTION_PREFIX;
 use crate::storage::LockMode;
@@ -23,20 +25,20 @@ impl Manager {
     }
 
     pub fn installed_versions(&self) -> Result<Vec<MavenVersion>, ManagerError> {
-        let directory = self.storage.versions_dir();
-
-        if !directory.exists() {
-            return Ok(Vec::new());
-        }
+        let entries = match fs::read_dir(self.storage.versions_dir()) {
+            Ok(entries) => entries,
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(Vec::new()),
+            Err(error) => return Err(error.into()),
+        };
 
         let mut versions = Vec::new();
 
-        for entry in fs::read_dir(directory)? {
+        for entry in entries {
             let name = entry?.file_name();
             let Some(name) = name.to_str() else { continue };
             let Ok(version) = name.parse() else { continue };
 
-            if self.storage.installed(&version) {
+            if self.storage.installed(&version)? {
                 versions.push(version);
             }
         }
@@ -78,7 +80,7 @@ impl Manager {
     ) -> Result<InstallStatus, ManagerError> {
         let _mutation = self.storage.mutation_lease(LockMode::Exclusive)?;
 
-        if self.storage.installed(version) {
+        if self.storage.installed(version)? {
             return Ok(InstallStatus::AlreadyInstalled);
         }
 
@@ -169,7 +171,7 @@ impl Manager {
     }
 
     fn require_installed(&self, version: &MavenVersion) -> Result<(), ManagerError> {
-        if !self.storage.installed(version) {
+        if !self.storage.installed(version)? {
             return Err(ManagerError::NotInstalled(version.clone()));
         }
 
@@ -180,11 +182,17 @@ impl Manager {
         let Some(default) = self.default_version()? else {
             return Ok(());
         };
-        let same_spelling = default.as_str().eq_ignore_ascii_case(version.as_str());
-        let same_path = fs::canonicalize(self.storage.install_path(&default))?
-            == fs::canonicalize(self.storage.install_path(version))?;
+        if default.as_str().eq_ignore_ascii_case(version.as_str()) {
+            return Err(ManagerError::SelectedDefault(version.clone()));
+        }
 
-        if same_spelling || same_path {
+        if !self.storage.installed(&default)? {
+            return Ok(());
+        }
+
+        if fs::canonicalize(self.storage.install_path(&default))?
+            == fs::canonicalize(self.storage.install_path(version))?
+        {
             return Err(ManagerError::SelectedDefault(version.clone()));
         }
 

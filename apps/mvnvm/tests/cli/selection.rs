@@ -5,6 +5,24 @@ use predicates::prelude::*;
 use crate::support::{TestResult, cli, fixture};
 
 #[test]
+fn stale_default_does_not_block_removing_another_version() -> TestResult {
+    let directory = tempfile::tempdir()?;
+    let home = directory.path().join("home");
+    fixture(&home, "3.9.9")?;
+    fs::write(home.join("default"), "3.9.8\n")?;
+
+    cli(&home, directory.path())
+        .args(["uninstall", "3.9.9"])
+        .assert()
+        .success();
+
+    assert!(!home.join("versions/3.9.9").exists());
+    assert_eq!(fs::read_to_string(home.join("default"))?, "3.9.8\n");
+
+    Ok(())
+}
+
+#[test]
 fn select_pin_and_uninstall() -> TestResult {
     let dir = tempfile::tempdir()?;
     let home = dir.path().join("home");

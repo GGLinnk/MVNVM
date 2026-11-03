@@ -4,6 +4,10 @@ MVNVM uses rustls with the pure Rust `rustls-rustcrypto-azul` provider for HTTPS
 It supports TLS 1.2 and TLS 1.3, validates the server certificate and hostname, and retains reqwest's standard proxy handling.
 The provider is configured on this client rather than installed as a process-wide default.
 
+The provider currently resolves `rsa` 0.10.0-rc.19 because it requires the `rsa/sha2` feature.
+`rsa` 0.10.0-rc.20 removed that feature, so using it requires a compatible provider release.
+Recheck this constraint when updating the provider.
+
 ## Scoped RSA advisory exception
 
 The provider depends on `rsa`, which is affected by [RUSTSEC-2023-0071](https://rustsec.org/advisories/RUSTSEC-2023-0071.html).

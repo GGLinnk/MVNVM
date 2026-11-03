@@ -1,10 +1,10 @@
-use std::fs::{self, File, OpenOptions, TryLockError};
-use std::io::Write;
-use std::path::{Path, PathBuf};
+use std::{
+    fs::{self, File, OpenOptions, TryLockError},
+    io::Write,
+    path::{Path, PathBuf},
+};
 
-use crate::MavenVersion;
-
-use crate::constants::BIN_DIRECTORY;
+use crate::{Launcher, MavenVersion, constants::BIN_DIRECTORY};
 
 use super::constants::{
     DEFAULT_FILE, DOWNLOADS_DIRECTORY, LOCKS_DIRECTORY, MUTATION_LOCK_FILE, PIN_FILE,
@@ -47,11 +47,24 @@ impl Storage {
         self.versions_dir().join(version.as_str())
     }
 
-    pub(crate) fn installed(&self, version: &MavenVersion) -> bool {
-        self.install_path(version)
+    pub(crate) fn installed(&self, version: &MavenVersion) -> Result<bool, StorageError> {
+        let launcher = self
+            .install_path(version)
             .join(BIN_DIRECTORY)
-            .join(crate::launcher::maven_executable())
-            .is_file()
+            .join(Launcher::Maven.file_name());
+
+        match fs::metadata(launcher) {
+            Ok(metadata) => Ok(metadata.is_file()),
+            Err(error)
+                if matches!(
+                    error.kind(),
+                    std::io::ErrorKind::NotFound | std::io::ErrorKind::NotADirectory
+                ) =>
+            {
+                Ok(false)
+            }
+            Err(error) => Err(error.into()),
+        }
     }
 
     pub(crate) fn default_version(&self) -> Result<Option<MavenVersion>, StorageError> {

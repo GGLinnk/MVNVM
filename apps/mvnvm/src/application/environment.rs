@@ -12,3 +12,7 @@ pub(super) fn resolve_home(home: Option<PathBuf>) -> Result<PathBuf> {
 pub(super) fn current_directory() -> Result<PathBuf> {
     env::current_dir().context("Cannot determine the current directory")
 }
+
+pub(super) fn current_executable() -> Result<PathBuf> {
+    env::current_exe().context("Cannot locate the MVNVM executable")
+}

@@ -6,8 +6,9 @@ use std::{
 use crate::cli::{ReleaseTag, TargetTriple};
 
 use super::{
-    archive::{write_archive, write_checksum},
+    archive::write_archive,
     build::build,
+    checksum::write_checksum,
     constants::{OUTPUT_DIRECTORY, PACKAGE_NAME},
     error::PackagingError,
 };

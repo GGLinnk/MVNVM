@@ -40,7 +40,7 @@ impl Checksum {
             return Ok(false);
         }
 
-        let actual = format!("{:x}", digest.finalize());
+        let actual = base16ct::lower::encode_string(&digest.finalize());
 
         Ok(actual.eq_ignore_ascii_case(&self.0))
     }
@@ -77,7 +77,7 @@ mod tests {
         let mut archive = tempfile::NamedTempFile::new()?;
         archive.write_all(b"hello")?;
 
-        let digest = format!("{:x}", Sha512::digest(b"hello"));
+        let digest = base16ct::lower::encode_string(&Sha512::digest(b"hello"));
         let checksum = Checksum::from_str(&digest)?;
 
         assert!(checksum.matches(archive.path())?);
@@ -101,7 +101,7 @@ mod tests {
         let archive = tempfile::NamedTempFile::new()?;
         archive.as_file().set_len(MAX_ARCHIVE_BYTES + 1)?;
 
-        let digest = format!("{:x}", Sha512::digest(b""));
+        let digest = base16ct::lower::encode_string(&Sha512::digest(b""));
         let checksum = Checksum::from_str(&digest)?;
 
         assert!(!checksum.matches(archive.path())?);

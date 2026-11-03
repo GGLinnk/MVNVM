@@ -17,5 +17,5 @@ pub enum LauncherError {
     UnsupportedBatchPath,
 
     #[error("Cannot launch Maven; check that a compatible JDK is installed: {0}")]
-    Spawn(std::io::Error),
+    Spawn(#[source] std::io::Error),
 }

@@ -1,10 +1,13 @@
 use std::{env, path::Path};
 
-use anyhow::{Context, Result};
+use anyhow::Result;
 use mvnvm_core::Manager;
 
+use super::environment::current_executable;
+use crate::constants::ALIAS_INSTALL_LABEL;
+
 pub(super) fn init(manager: &Manager) -> Result<()> {
-    let executable = env::current_exe().context("Cannot locate the MVNVM executable")?;
+    let executable = current_executable()?;
 
     manager.init(&executable)?;
 
@@ -16,15 +19,8 @@ pub(super) fn init(manager: &Manager) -> Result<()> {
         "Keep the mvnvm executable at {} (rerun init and alias if moved).",
         executable.display()
     );
-    #[cfg(unix)]
     println!(
-        "Install the mm shortcut: {}",
-        manager.alias_install_command()?
-    );
-
-    #[cfg(windows)]
-    println!(
-        "Install the mm shortcut (PowerShell): {}",
+        "{ALIAS_INSTALL_LABEL}: {}",
         manager.alias_install_command()?
     );
 
@@ -32,7 +28,7 @@ pub(super) fn init(manager: &Manager) -> Result<()> {
 }
 
 pub(super) fn alias(manager: &Manager) -> Result<()> {
-    let executable = env::current_exe().context("Cannot locate the MVNVM executable")?;
+    let executable = current_executable()?;
 
     manager.install_alias(&executable)?;
 

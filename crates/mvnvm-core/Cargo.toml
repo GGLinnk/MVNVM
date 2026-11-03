@@ -8,6 +8,7 @@ repository.workspace = true
 description = "Versioned Maven installations and safe launch operations"
 
 [dependencies]
+base16ct.workspace = true
 quick-xml.workspace = true
 reqwest.workspace = true
 rustls.workspace = true

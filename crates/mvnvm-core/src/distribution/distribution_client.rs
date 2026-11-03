@@ -1,4 +1,3 @@
-use crate::constants::DISTRIBUTION_PREFIX;
 use std::{
     fs,
     io::Write,
@@ -7,7 +6,7 @@ use std::{
 
 use reqwest::blocking::{Client, Response};
 
-use crate::{MavenVersion, VersionRequest};
+use crate::{MavenVersion, VersionRequest, constants::DISTRIBUTION_PREFIX};
 
 use super::{
     DistributionError,
@@ -34,7 +33,7 @@ impl DistributionClient {
             .connect_timeout(CONNECT_TIMEOUT)
             .timeout(REQUEST_TIMEOUT)
             .user_agent(USER_AGENT)
-            .use_preconfigured_tls(tls::configuration()?)
+            .tls_backend_preconfigured(tls::configuration()?)
             .build()?;
 
         Ok(Self { client })

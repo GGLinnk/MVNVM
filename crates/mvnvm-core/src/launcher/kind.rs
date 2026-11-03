@@ -22,7 +22,3 @@ impl Launcher {
         }
     }
 }
-
-pub(crate) fn maven_executable() -> &'static str {
-    Launcher::Maven.file_name()
-}
