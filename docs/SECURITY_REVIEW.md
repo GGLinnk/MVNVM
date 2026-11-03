@@ -36,8 +36,9 @@ The original symlink preflight already mitigated several ZIP extraction paths.
 | quick-xml | 0.38.4 | 0.42.0 | [RUSTSEC-2026-0194](https://rustsec.org/advisories/RUSTSEC-2026-0194.html), [RUSTSEC-2026-0195](https://rustsec.org/advisories/RUSTSEC-2026-0195.html) |
 | zip | 4.6.1 | 9.3.0 | [RUSTSEC-2026-0367](https://rustsec.org/advisories/RUSTSEC-2026-0367.html), [RUSTSEC-2026-0368](https://rustsec.org/advisories/RUSTSEC-2026-0368.html), [RUSTSEC-2026-0369](https://rustsec.org/advisories/RUSTSEC-2026-0369.html), [RUSTSEC-2026-0429](https://rustsec.org/advisories/RUSTSEC-2026-0429.html) |
 
-After upgrading, `cargo audit --deny warnings` reported zero vulnerabilities and zero warnings across 205 locked dependencies.
+Before the workspace refactor, `cargo audit --deny warnings` reported zero vulnerabilities and zero warnings across 205 locked dependencies.
 The audit used cargo-audit 0.22.2 and RustSec database commit `263a4d951a0867d4bddc29dddd6d59427c78f9a7`, updated 2026-11-02.
+The subsequent pure-Rust TLS migration has two narrowly scoped exceptions documented in [the TLS review](TLS.md); the audit still denies all other warnings.
 Dependabot is configured for Cargo and GitHub Actions updates.
 
 ## Verification

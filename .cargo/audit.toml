@@ -1,0 +1,16 @@
+[advisories]
+ignore = [
+    # The download client verifies public server signatures only. NoPrivateKeys
+    # rejects private-key loading and client authentication is disabled, making
+    # the affected private RSA operations unreachable. This does not fix rsa.
+    # Remove when fixed upstream; reassess before adding private-key operations.
+    "RUSTSEC-2023-0071",
+
+    # The crypto provider uses paste only as a build-time procedural macro.
+    # This advisory reports unmaintained status, not a known vulnerability.
+    # Accept this transitive maintenance limitation until the provider migrates
+    # to a maintained alternative. It is not a runtime input-processing library.
+    "RUSTSEC-2024-0436",
+]
+# See docs/TLS.md for the separate rationale and removal conditions of each
+# exception. The audit gate still denies all other warnings.

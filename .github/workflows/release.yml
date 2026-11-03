@@ -30,39 +30,26 @@ jobs:
           toolchain: 1.99.1
           targets: ${{ matrix.target }}
           components: rustfmt, clippy
-      - name: Validate version and test
-        shell: bash
+      - name: Verify workspace
         run: |
-          version=$(cargo metadata --locked --no-deps --format-version 1 | python -c 'import json,sys; print(json.load(sys.stdin)["packages"][0]["version"])')
-          test "$GITHUB_REF_NAME" = "v$version"
-          cargo fmt --check
-          cargo clippy --locked --all-targets -- -D warnings
-          cargo test --locked
-      - run: cargo build --release --locked --target ${{ matrix.target }}
-      - name: Package
+          cargo fmt --all --check
+          cargo check --locked --workspace --all-targets --all-features
+          cargo clippy --locked --workspace --all-targets --all-features -- -D warnings
+          cargo test --locked --workspace --all-targets --all-features
+      - name: Package release
         shell: bash
         env:
-          TARGET: ${{ matrix.target }}
-        run: |
-          python - <<'PY'
-          import hashlib, os, pathlib, zipfile
-          target = os.environ['TARGET']
-          suffix = '.exe' if 'windows' in target else ''
-          name = f'mvnvm-{os.environ["GITHUB_REF_NAME"]}-{target}.zip'
-          with zipfile.ZipFile(name, 'w', zipfile.ZIP_DEFLATED) as z:
-              z.write(f'target/{target}/release/mvnvm{suffix}', f'mvnvm{suffix}')
-              for file in ('README.md', 'LICENSE'):
-                  z.write(file)
-          pathlib.Path(name + '.sha256').write_text(hashlib.sha256(pathlib.Path(name).read_bytes()).hexdigest() + '  ' + name + '\n')
-          PY
+          MVNVM_PACKAGE_TARGET: ${{ matrix.target }}
+          MVNVM_PACKAGE_TAG: ${{ github.ref_name }}
+        run: cargo xtask package
       - uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6
         with:
           name: ${{ matrix.target }}
           if-no-files-found: error
           retention-days: 7
           path: |
-            mvnvm-*.zip
-            mvnvm-*.sha256
+            dist/mvnvm-*.zip
+            dist/mvnvm-*.sha256
   publish:
     needs: build
     runs-on: ubuntu-latest

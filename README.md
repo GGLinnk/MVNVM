@@ -10,7 +10,7 @@ You need a current stable Rust toolchain to build MVNVM and a compatible JDK to 
 ```sh
 git clone https://github.com/GGLinnk/MVNVM.git
 cd MVNVM
-cargo install --path . --locked
+cargo install --path apps/mvnvm --locked
 ```
 
 ## Get started
@@ -98,10 +98,14 @@ Downloads use HTTPS and official SHA-512 checksums from Maven Central.
 See the [security policy](SECURITY.md) and [review](docs/SECURITY_REVIEW.md) for protections and limitations.
 
 ```sh
-cargo fmt --check
-cargo clippy --locked --all-targets -- -D warnings
-cargo test --locked
+cargo fmt --all --check
+cargo check --locked --workspace --all-targets --all-features
+cargo clippy --locked --workspace --all-targets --all-features -- -D warnings
+cargo test --locked --workspace --all-targets --all-features
 ```
+
+Use `cargo xtask package --target x86_64-unknown-linux-gnu --tag v0.1.0` to build a release ZIP and checksum in `dist/`.
+See [the workspace layout](docs/ARCHITECTURE.md) for the code structure.
 
 The release workflow builds binaries for Linux, macOS and Windows on x86-64 and ARM64.
 Push a tag matching the package version, such as `v0.1.0`, to publish a release.
