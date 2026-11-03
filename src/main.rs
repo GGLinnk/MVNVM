@@ -20,6 +20,7 @@ const MAX_EXTRACTED: u64 = 512 * 1024 * 1024;
 #[derive(Parser)]
 #[command(
     version,
+    args_override_self = true,
     about = "Maven Version Manager — user-space installs, no administrator required"
 )]
 struct Cli {
@@ -527,8 +528,8 @@ impl Manager {
         );
         #[cfg(windows)]
         println!(
-            "Install the mm shortcut: mvnvm --home \"{}\" alias",
-            batch_path(&self.root)?
+            "Install the mm shortcut (PowerShell): mvnvm --home '{}' alias",
+            batch_path(&self.root)?.replace('\'', "''")
         );
         Ok(())
     }
@@ -542,7 +543,12 @@ impl Manager {
             let path = bin.join("mm");
             self.save(
                 &path,
-                format!("#!/bin/sh\nexec {} \"$@\"\n", shell_quote(exe.as_os_str())?).as_bytes(),
+                format!(
+                    "#!/bin/sh\nexec {} --home {} \"$@\"\n",
+                    shell_quote(exe.as_os_str())?,
+                    shell_quote(self.root.as_os_str())?
+                )
+                .as_bytes(),
             )?;
             fs::set_permissions(path, fs::Permissions::from_mode(0o755))?;
         }
@@ -550,7 +556,12 @@ impl Manager {
         {
             self.save(
                 &bin.join("mm.cmd"),
-                format!("@echo off\r\n\"{}\" %*\r\n", batch_path(&exe)?).as_bytes(),
+                format!(
+                    "@echo off\r\n\"{}\" --home \"{}\" %*\r\n",
+                    batch_path(&exe)?,
+                    batch_path(&self.root)?
+                )
+                .as_bytes(),
             )?;
         }
         println!(

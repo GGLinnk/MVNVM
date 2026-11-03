@@ -25,6 +25,7 @@ mvnvm alias  # optional: use mm as a shortcut for mvnvm
 `init` creates the Maven launchers and prints the directory to add to your user PATH.
 Place it before any existing Maven installation.
 `init` also prints the command to install `mm`, which accepts the same arguments as `mvnvm`.
+The shortcut uses the storage directory it was installed for; an explicit `--home` overrides it.
 
 On Linux or macOS, add this to your Bash or Zsh profile:
 
@@ -40,7 +41,7 @@ $env:Path = "$HOME\.local\maven\bin;$env:Path"
 ```
 
 Open a new terminal after changing your persistent PATH, then run `mvn -v`.
-Rerun `mvnvm init` if you move the MVNVM executable.
+Rerun `mvnvm init` and `mvnvm alias` if you move the MVNVM executable.
 
 You can also run Maven directly without configuring PATH:
 
